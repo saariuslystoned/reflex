@@ -1,0 +1,46 @@
+--- a/reflex_decision_scorer.cpp	2026-12-01 14:26:32
++++ b/reflex_decision_scorer.cpp	2026-12-01 14:26:32
+@@ -409,6 +409,19 @@
+     const uint32_t k_steps = CeilDiv(t.in, 4);
+     bool used_sme2 = false;
+ #if defined(REFLEX_SCORER_SME2)
++    // OSRS: zero-pad ragged row counts to a 32-row multiple so every row of a large
++    // GEMM runs on SME2 (rows are quantized independently, so padding never changes
++    // real-row results). Without this an L%32 tail falls back to the scalar unpack loop
++    // (L=40 -> ~4.4 s vs ~70 ms at L=64 on M5 Max).
++    if (Sme2Available() && (rows % 32) != 0 && (uint64_t)rows * t.out >= 4096) {
++        const uint32_t prow = CeilDiv(rows, 32) * 32;
++        std::vector<float> xp((size_t)prow * t.in, 0.0f);
++        std::memcpy(xp.data(), x.data(), (size_t)rows * t.in * sizeof(float));
++        std::vector<float> yp;
++        GemmPacked(xp, prow, t, &yp, false);
++        y->assign(yp.begin(), yp.begin() + (size_t)rows * t.out);
++        return;
++    }
+     if (Sme2Available() && rows >= 32) {
+         const uint32_t m_tiles = rows / 32, n_tiles = CeilDiv(t.out, 32);
+         const uint32_t prow = m_tiles * 32, pcol = n_tiles * 32;
+@@ -681,7 +694,22 @@
+     }
+ 
+     std::vector<float> logits;
+-    if (is_v2_) {
++    if (is_v2_ && !anchor_offsets.empty()) {
++        // OSRS cand_head mode: per-candidate anchor gather. listwise rows 0..K-1 are
++        // identical cand_head copies, so the diagonal logit == cand_head(h[anchor_c]).
++        std::vector<float> pooled((size_t)std::max<int32_t>(n_cand, 1) * d, 0.0f);
++        for (int32_t c = 0; c < n_cand; ++c) {
++            int32_t a = c < (int32_t)anchor_offsets.size() ? anchor_offsets[c] : 0;
++            a = std::max<int32_t>(0, std::min<int32_t>(a, (int32_t)L - 1));
++            for (uint32_t j = 0; j < d; ++j) pooled[(size_t)c * d + j] = hidden[(size_t)a * d + j];
++        }
++        std::vector<float> cand_logits;
++        GemmPacked(pooled, (uint32_t)std::max<int32_t>(n_cand, 1), listwise_, &cand_logits);
++        const uint32_t lw = listwise_.out;
++        for (int32_t c = 0; c < n_cand; ++c)
++            logits.push_back(cand_logits[(size_t)c * lw + c] + (listwise_bias_ ? listwise_bias_[c] : 0.0f));
++        logits.push_back(mean_logits_v[header_.K]);
++    } else if (is_v2_) {
+         // V2 (Qwen3-0.6B-Bidir): listwise_head(mean) -> 0..n_cand-1 + ABSTAIN at index K (48).
+         for (int32_t c = 0; c < n_cand; ++c) logits.push_back(mean_logits_v[c]);
+         logits.push_back(mean_logits_v[header_.K]);

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+*.pt
+*.pth
+*.safetensors
+*.gguf
+*.rflxq8
+*.rflxq8v2
+*.parquet
+*.jsonl
+runs/

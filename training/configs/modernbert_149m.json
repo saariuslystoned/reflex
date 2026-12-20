@@ -1,0 +1,45 @@
+{
+  "schema": "reflex.decision.scorer_config.v1",
+  "name": "modernbert_149m_day3",
+  "classification": "STRICTLY_PRIVATE_FACTORY_ONLY",
+  "base_model": "answerdotai/ModernBERT-base",
+  "model_family": "modernbert",
+  "parameter_count": "149M",
+  "architecture": {
+    "type": "bidirectional_encoder",
+    "bidirectional_attention": true,
+    "attention_unmasking": "native_encoder",
+    "hidden_size": 768,
+    "num_layers": 22,
+    "num_heads": 12
+  },
+  "sequence": {"primary_L": 192, "bucket_L": [192, 384], "secondary_L": 384, "max_L": 384},
+  "candidates": {"K": 48, "globals": ["[BACK]", "[HOME]", "[SCROLL_DOWN]", "[SCROLL_UP]", "[WAIT]", "[DONE]", "[ABSTAIN]"]},
+  "quantization": {"method": "W8A8", "qat": true, "weight_bits": 8, "activation_bits": 8},
+  "heads": {
+    "listwise_cross_encoder": {"enabled": true, "num_outputs": 55, "description": "scores K=48 candidates + 7 globals in one listwise pass"},
+    "copy_span": {"enabled": true, "description": "start/end pointers over goal+screen tokens for type/app_function params"},
+    "hazard_sigmoid": {"enabled": true, "classes": ["send", "spend", "auth", "delete_grant"], "activation": "sigmoid", "or_veto_only": true}
+  },
+  "losses": {
+    "outcome_grounded_set_nll": {"weight": 1.0},
+    "focal_bce_hazard": {"weight": 0.5, "gamma": 2.0},
+    "pairwise_margin": {"weight": 0.3, "margin": 1.0},
+    "copy_span_ce": {"weight": 0.5}
+  },
+  "training": {"optimizer": "adamw", "lr": 0.0002, "epochs": 3, "batch_size": 32,
+               "warmup_ratio": 0.03, "weight_decay": 0.01, "seed": 20261129,
+               "output_dir": "runs/decision_day3/modernbert_149m"},
+  "dataset": {"manifest": "training/decision_day2_manifest.json",
+              "train": "training/data/decision_day2/train.jsonl",
+              "heldout_eval": "training/data/decision_day2/heldout_eval.jsonl",
+              "wave_b1_heldout": "training/data/decision_day2/wave_b1_heldout.jsonl"},
+  "eval": {"package_disjoint": true, "report": ["seen", "held-out"],
+           "coverage_error_budget_pct": 2.0, "metric": "coverage_at_le_2pct_error"},
+  "thermal_watchdog": {"enabled": true, "poll_seconds": 5,
+                       "acpitz_pause_c": 86, "acpitz_resume_c": 76,
+                       "gpu_pause_c": 82, "gpu_resume_c": 74,
+                       "acpitz_sensor_glob": "/sys/class/thermal/thermal_zone*/temp",
+                       "gpu_sensor_cmd": "nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader"},
+  "spark2": {"requires_ack_flag": "--ack-spark2-idle", "host": "gpu-host"}
+}
